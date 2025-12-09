@@ -6,6 +6,8 @@
 
 #include <fcntl.h>
 #include <unistd.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "cmd.h"
 #include "utils.h"
@@ -19,7 +21,10 @@
 static bool shell_cd(word_t *dir)
 {
 	/* TODO: Execute cd. */
-
+    if (chdir(dir) != 0) {
+        printf("not");
+        return 1;
+    }
 	return 0;
 }
 
@@ -39,9 +44,36 @@ static int shell_exit(void)
  */
 static int parse_simple(simple_command_t *s, int level, command_t *father)
 {
-	/* TODO: Sanity checks. */
+	/* Sanity checks. */
+    if (s == NULL || s->verb == NULL) {
+        return -1;
+    }
+    
+    // getting command as string
+    char *command = get_word(s->verb);
 
-	/* TODO: If builtin command, execute the command. */
+    // getting argc and argv
+    int c_argc;
+    char **c_argv = NULL;
+    if (s->params != NULL) {
+        c_argv = get_argv(s, &c_argc);
+    }
+
+	/* If builtin command, execute the command. */
+    if (strcmp(command, "cd") == 0) {
+        // executing internal cd
+        int ret_status;
+        if (c_argc > 1) {
+            ret_status = shell_cd(c_argv[c_argc - 1]);
+        }
+
+        return ret_status;
+    }
+    if ((strcmp(command, "quit") == 0)
+        || (strcmp(command, "exit") == 0)) {
+        // exiting the shell
+        return shell_exit();
+    }
 
 	/* TODO: If variable assignment, execute the assignment and return
 	 * the exit status.
@@ -54,6 +86,20 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 	 *   2. Wait for child
 	 *   3. Return exit status
 	 */
+    pid_t f_return = fork();
+    if (f_return == 0) {
+        // execute commands as the child
+        if (c_argc > 1) {
+            execvp(command, c_argv);
+        } else {
+            execv(command, NULL);
+        }
+    } else if (f_return > 1) {
+        // waiting for the child
+        int status;
+        waitpid(f_return, &status, 0);
+    }
+
 
 	return 0; /* TODO: Replace with actual exit status. */
 }
@@ -89,7 +135,9 @@ int parse_command(command_t *c, int level, command_t *father)
 
 	if (c->op == OP_NONE) {
 		/* TODO: Execute a simple command. */
-
+        if (parse_simple(c->scmd, level, father) != 0) {
+            return -1;
+        }
 		return 0; /* TODO: Replace with actual exit code of command. */
 	}
 
