@@ -6,6 +6,7 @@
 
 #include <fcntl.h>
 #include <unistd.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -21,10 +22,12 @@
 static bool shell_cd(word_t *dir)
 {
 	/* TODO: Execute cd. */
-    if (chdir(dir) != 0) {
-        printf("not");
+    char *directory = get_word(dir);
+    if (chdir(directory) != 0) {
+        free(directory);
         return 1;
     }
+    free(directory);
 	return 0;
 }
 
@@ -35,7 +38,62 @@ static int shell_exit(void)
 {
 	/* TODO: Execute exit/quit. */
 
-	return 0; /* TODO: Replace with actual exit code. */
+	return SHELL_EXIT; /* TODO: Replace with actual exit code. */
+}
+
+void child_executing(simple_command_t *s, char **argv, int argc) {
+    if (s->in != NULL) {
+        char *in = get_word(s->in);
+        int flags = O_RDONLY;
+        int in_file = open(in, flags);
+
+        dup2(in_file, STDIN_FILENO);
+        close(in_file);
+        free(in);
+    }
+
+    char *out;
+    if (s->out != NULL) {
+        out = get_word(s->out);
+        int flags = O_WRONLY | O_CREAT;
+
+        // checking if it has append
+        if (s->io_flags & IO_OUT_APPEND) {
+            flags |= O_APPEND;
+        } else {
+            flags |= O_TRUNC;
+        }
+
+        int out_file = open(out, flags, 0644);
+        
+        dup2(out_file, STDOUT_FILENO);
+        close(out_file);
+    }
+
+    if (s->err != NULL) {
+        char *err = get_word(s->err);
+
+        //checking for &>
+        if (out != NULL && strcmp(out, err) == 0) {
+            dup2(STDOUT_FILENO, STDERR_FILENO);
+        } else {
+            int flags = O_WRONLY | O_CREAT;
+
+            if (s->io_flags & IO_ERR_APPEND) {
+                flags |= O_APPEND;
+            } else {
+                flags |= O_TRUNC;
+            }
+
+            int err_file = open(err, flags, 0644);
+        
+            dup2(err_file, STDERR_FILENO);
+            close(err_file);
+        }
+        free(err);
+    }
+
+    execvp(argv[0], argv);
 }
 
 /**
@@ -55,23 +113,25 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
     // getting argc and argv
     int c_argc;
     char **c_argv = NULL;
-    if (s->params != NULL) {
-        c_argv = get_argv(s, &c_argc);
-    }
+    c_argv = get_argv(s, &c_argc);
 
 	/* If builtin command, execute the command. */
     if (strcmp(command, "cd") == 0) {
         // executing internal cd
-        int ret_status;
+        int ret_status = 0;
         if (c_argc > 1) {
             ret_status = shell_cd(c_argv[c_argc - 1]);
         }
 
+        free(c_argv);
+        free(command);
         return ret_status;
     }
     if ((strcmp(command, "quit") == 0)
         || (strcmp(command, "exit") == 0)) {
         // exiting the shell
+        free(c_argv);
+        free(command);
         return shell_exit();
     }
 
@@ -89,18 +149,15 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
     pid_t f_return = fork();
     if (f_return == 0) {
         // execute commands as the child
-        if (c_argc > 1) {
-            execvp(command, c_argv);
-        } else {
-            execv(command, NULL);
-        }
+        child_executing(s, c_argv, c_argc);
     } else if (f_return > 1) {
         // waiting for the child
         int status;
         waitpid(f_return, &status, 0);
     }
 
-
+    free(c_argv);
+    free(command);
 	return 0; /* TODO: Replace with actual exit status. */
 }
 
@@ -135,10 +192,9 @@ int parse_command(command_t *c, int level, command_t *father)
 
 	if (c->op == OP_NONE) {
 		/* TODO: Execute a simple command. */
-        if (parse_simple(c->scmd, level, father) != 0) {
-            return -1;
-        }
-		return 0; /* TODO: Replace with actual exit code of command. */
+        int ret = parse_simple(c->scmd, level, father);
+
+		return ret; /* Replace with actual exit code of command. */
 	}
 
 	switch (c->op) {
