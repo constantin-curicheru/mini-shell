@@ -189,9 +189,9 @@ int child_executing(simple_command_t *s, char **argv, int argc)
         free(out);
 
     execvp(argv[0], argv);
-
+    printf("Execution failed for '%s'\n", argv[0]);
     // if execvp didnt work
-    return -1;
+    exit(1);
 }
 
 /**
@@ -234,7 +234,7 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
     if (s->verb->next_part != NULL
         && strcmp(s->verb->next_part->string, "=") == 0) {
 
-        char *var_env = s->verb->string;
+        const char *var_env = s->verb->string;
         
         // value is everything after the equal sign
         char *value = get_word(s->verb->next_part->next_part);
@@ -275,7 +275,7 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 
     free(c_argv);
     free(command);
-	return -1; /*: Replace with actual exit status. */
+	return 1; /*: Replace with actual exit status. */
 }
 
 /**
