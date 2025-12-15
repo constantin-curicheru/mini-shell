@@ -36,6 +36,7 @@ static bool shell_cd(char *directory)
 
 
     if (chdir(directory) != 0) {
+        printf("no such file or directory\n");
         return 1;
     }
 	return 0;
@@ -131,7 +132,7 @@ static int executing_builtin(simple_command_t *s, char *command, char **argv, in
     return ret_status;
 }
 
-void child_executing(simple_command_t *s, char **argv, int argc)
+int child_executing(simple_command_t *s, char **argv, int argc)
 {
     if (s->in != NULL) {
         char *in = get_word(s->in);
@@ -188,6 +189,9 @@ void child_executing(simple_command_t *s, char **argv, int argc)
         free(out);
 
     execvp(argv[0], argv);
+
+    // if execvp didnt work
+    return -1;
 }
 
 /**
@@ -201,6 +205,9 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
         return -1;
     }
     
+    // ret_code
+    int ret = 0;
+
     // getting command as string
     char *command = get_word(s->verb);
 
@@ -213,7 +220,7 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
     if (strcmp(command, "cd") == 0
         || strcmp(command, "exit") == 0
         || strcmp(command, "quit") == 0) {
-        int ret = executing_builtin(s, command, c_argv, c_argc);
+        ret = executing_builtin(s, command, c_argv, c_argc);
 
         free(c_argv);
         free(command);
@@ -221,11 +228,30 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
         return ret;
     }
 
-	/* TODO: If variable assignment, execute the assignment and return
+	/* If variable assignment, execute the assignment and return
 	 * the exit status.
 	 */
+    if (s->verb->next_part != NULL
+        && strcmp(s->verb->next_part->string, "=") == 0) {
 
-	/* TODO: If external command:
+        char *var_env = s->verb->string;
+        
+        // value is everything after the equal sign
+        char *value = get_word(s->verb->next_part->next_part);
+        
+        // set it to empty string "" if val is null
+        if (value != NULL) {
+            setenv(var_env, value, 1);
+        } else {
+            setenv(var_env, "", 1);
+        }
+        
+        if (value != NULL) free(value);
+
+        return 0;
+    }
+
+	/*: If external command:
 	 *   1. Fork new process
 	 *     2c. Perform redirections in child
 	 *     3c. Load executable in child
@@ -235,16 +261,21 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
     pid_t f_return = fork();
     if (f_return == 0) {
         // execute commands as the child
-        child_executing(s, c_argv, c_argc);
+        ret = child_executing(s, c_argv, c_argc);
     } else if (f_return > 0) {
         // waiting for the child
         int status;
         waitpid(f_return, &status, 0);
+
+        if (WIFEXITED(status)) {
+            return WEXITSTATUS(status);
+        }
+        return status;
     }
 
     free(c_argv);
     free(command);
-	return 0; /* TODO: Replace with actual exit status. */
+	return -1; /*: Replace with actual exit status. */
 }
 
 /**
@@ -253,20 +284,88 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 static bool run_in_parallel(command_t *cmd1, command_t *cmd2, int level,
 		command_t *father)
 {
-	/* TODO: Execute cmd1 and cmd2 simultaneously. */
+	/* : Execute cmd1 and cmd2 simultaneously. */
+    pid_t left_child = fork();
 
-	return true; /* TODO: Replace with actual exit status. */
+    if (left_child == 0) {
+        int ret = parse_command(cmd1, level + 1, father);
+        exit(ret);
+    }
+
+    pid_t right_child = fork();
+
+    if (right_child == 0) {
+        int ret = parse_command(cmd2, level + 1, father);
+        exit(ret);
+    }
+
+    int status1, status2;
+    waitpid(left_child, &status1, 0);
+    waitpid(right_child, &status2, 0);
+
+    // we only care about what exit code has the secod
+    if (WIFEXITED(status2)) {
+        return WEXITSTATUS(status2);
+    }
+    return status2; /*: Replace with actual exit status. */
 }
 
 /**
  * Run commands by creating an anonymous pipe (cmd1 | cmd2).
  */
-static bool run_on_pipe(command_t *cmd1, command_t *cmd2, int level,
+static int run_on_pipe(command_t *cmd1, command_t *cmd2, int level,
 		command_t *father)
 {
-	/* TODO: Redirect the output of cmd1 to the input of cmd2. */
+	/* Redirect the output of cmd1 to the input of cmd2. */
+    int pipefd[2];
 
-	return true; /* TODO: Replace with actual exit status. */
+    if (pipe(pipefd) < 0) {
+        return false;
+    }
+
+    pid_t left_child = fork();
+
+    if (left_child == 0) {
+        // closing unused
+        close(pipefd[0]);
+
+        dup2(pipefd[1], STDOUT_FILENO);
+
+        // closing og so only copy remains
+        close(pipefd[1]);
+
+        int ret = parse_command(cmd1, level + 1, father);
+        exit(ret);
+    }
+
+    pid_t right_child = fork();
+
+    if (right_child == 0) {
+        // closing unused
+        close(pipefd[1]);
+
+        dup2(pipefd[0], STDIN_FILENO);
+
+        // closing og so only copy remains
+        close(pipefd[0]);
+
+        int ret = parse_command(cmd2, level + 1, father);
+        exit(ret);
+    }
+
+    // cleaning up after executing
+    close(pipefd[0]);
+    close(pipefd[1]);
+
+    int status1, status2;
+    waitpid(left_child, &status1, 0);
+    waitpid(right_child, &status2, 0);
+
+    // we only care about what exit code has the secod
+    if (WIFEXITED(status2)) {
+        return WEXITSTATUS(status2);
+    }
+    return status2; /*: Replace with actual exit status. */
 }
 
 /**
@@ -274,10 +373,10 @@ static bool run_on_pipe(command_t *cmd1, command_t *cmd2, int level,
  */
 int parse_command(command_t *c, int level, command_t *father)
 {
-	/* TODO: sanity checks */
+	/* : sanity checks */
 
 	if (c->op == OP_NONE) {
-		/* TODO: Execute a simple command. */
+		/*: Execute a simple command. */
         int ret = parse_simple(c->scmd, level, father);
 
 		return ret; /* Replace with actual exit code of command. */
@@ -285,34 +384,55 @@ int parse_command(command_t *c, int level, command_t *father)
 
 	switch (c->op) {
 	case OP_SEQUENTIAL:
-		/* TODO: Execute the commands one after the other. */
-		break;
+		/*: Execute the commands one after the other. */
+        parse_command(c->cmd1, level + 1, c);
+
+        // we only care about what exit code has the secod
+        return parse_command(c->cmd2, level + 1, c);
 
 	case OP_PARALLEL:
-		/* TODO: Execute the commands simultaneously. */
-		break;
+		/* : Execute the commands simultaneously. */
+        int ret = run_in_parallel(c->cmd1, c->cmd2, level + 1, c);
+        return ret;
 
-	case OP_CONDITIONAL_NZERO:
-		/* TODO: Execute the second command only if the first one
+	case OP_CONDITIONAL_NZERO: {
+		/*: Execute the second command only if the first one
 		 * returns non zero.
 		 */
-		break;
+        int first_return = parse_command(c->cmd1, level + 1, c);
 
-	case OP_CONDITIONAL_ZERO:
-		/* TODO: Execute the second command only if the first one
+        if (first_return != 0) {
+            // if second will run
+            // we only care about what exit code has the secod
+            return parse_command(c->cmd2, level + 1, c);
+        }
+        // else return first
+        return first_return;
+    }
+	case OP_CONDITIONAL_ZERO: {
+		/*: Execute the second command only if the first one
 		 * returns zero.
 		 */
-		break;
+        int first_return = parse_command(c->cmd1, level + 1, c);
 
+        if (first_return == 0) {
+            // if second will run
+            // we only care about what exit code has the secod
+            return parse_command(c->cmd2, level + 1, c);
+        }
+        // else return first
+        return first_return;
+    }
 	case OP_PIPE:
-		/* TODO: Redirect the output of the first command to the
+		/* Redirect the output of the first command to the
 		 * input of the second.
 		 */
-		break;
+        ret = run_on_pipe(c->cmd1, c->cmd2, level + 1, c);
+        return ret;
 
 	default:
 		return SHELL_EXIT;
 	}
 
-	return 0; /* TODO: Replace with actual exit code of command. */
+	return -1; /* Replace with actual exit code of command. */
 }
