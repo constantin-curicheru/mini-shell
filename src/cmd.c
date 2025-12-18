@@ -28,6 +28,9 @@ static bool shell_cd(char *directory)
 	if (directory == NULL) {
 		const char *home = getenv("HOME");
 
+		if (home == NULL)
+			return 1;
+
 		if (chdir(home) != 0)
 			return 1;
 		return 0;
@@ -35,7 +38,7 @@ static bool shell_cd(char *directory)
 
 
 	if (chdir(directory) != 0) {
-		printf("no such file or directory\n");
+		perror("no such file or directory\n");
 		return 1;
 	}
 	return 0;
