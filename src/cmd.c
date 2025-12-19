@@ -21,15 +21,9 @@
  */
 static bool shell_cd(char *directory)
 {
-	/* TODO: Execute cd. */
-	//char *directory = get_word(dir);
-
 	// if command cd , go HOME
 	if (directory == NULL) {
 		const char *home = getenv("HOME");
-
-		if (home == NULL)
-			return 1;
 
 		if (chdir(home) != 0)
 			return 1;
